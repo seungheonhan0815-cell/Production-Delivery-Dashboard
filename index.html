@@ -1,0 +1,458 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>생산 납기 대시보드</title>
+
+  <style>
+    body{
+      font-family: Arial, sans-serif;
+      margin:20px;
+      background:#f5f6fa;
+      color:#111;
+    }
+
+    h1{
+      margin:24px 0 14px;
+      font-size:28px;
+    }
+
+    h3{
+      margin:0 0 10px;
+      font-size:16px;
+    }
+
+    .section-box{
+      margin-bottom:18px;
+      line-height:1.7;
+    }
+
+    #riskPO{
+      cursor:pointer;
+      padding:12px;
+      border:1px solid #ccc;
+      background:#fff;
+      margin-top:12px;
+      width:240px;
+      border-radius:8px;
+    }
+
+    #detailBox{
+      margin-top:20px;
+      padding:16px;
+      border:1px solid #ccc;
+      background:#fff;
+      border-radius:8px;
+    }
+
+    #detailBox h3{
+      margin-top:0;
+    }
+
+    table{
+      border-collapse:collapse;
+      width:100%;
+      margin-top:20px;
+      background:#fff;
+    }
+
+    th, td{
+      border:1px solid #ddd;
+      padding:10px 8px;
+      text-align:center;
+      vertical-align:middle;
+    }
+
+    th{
+      background:#2f3640;
+      color:#fff;
+    }
+
+    a.po-link{
+      color:#1d4ed8;
+      text-decoration:underline;
+      cursor:pointer;
+    }
+
+    .drawer{
+      position:fixed;
+      top:0;
+      left:-420px;
+      width:380px;
+      height:100%;
+      background:#ffffff;
+      box-shadow:2px 0 12px rgba(0,0,0,0.2);
+      transition:left 0.3s ease;
+      z-index:9999;
+      padding:16px;
+      overflow-y:auto;
+    }
+
+    .drawer.open{
+      left:0;
+    }
+
+    .drawer-header{
+      display:flex;
+      justify-content:space-between;
+      align-items:center;
+      margin-bottom:16px;
+      font-weight:bold;
+      font-size:18px;
+    }
+
+    .drawer-header button{
+      padding:6px 10px;
+      cursor:pointer;
+      border:1px solid #ccc;
+      background:#f5f5f5;
+      border-radius:6px;
+    }
+
+    .risk-item{
+      border:1px solid #ddd;
+      padding:10px;
+      margin-bottom:10px;
+      background:#f9f9f9;
+      border-radius:8px;
+      line-height:1.6;
+    }
+
+    .risk-high{
+      border-left:6px solid #dc2626;
+    }
+
+    .risk-medium{
+      border-left:6px solid #f59e0b;
+    }
+
+    .risk-low{
+      border-left:6px solid #10b981;
+    }
+  </style>
+</head>
+
+<body>
+
+  <div id="kpi" class="section-box"></div>
+  <div id="factoryKPI" class="section-box"></div>
+  <div id="topFactory" class="section-box"></div>
+  <div id="riskPO" class="section-box"></div>
+  <div id="delayReason" class="section-box"></div>
+
+  <h1>생산 납기 대시보드</h1>
+
+  <table id="table">
+    <thead>
+      <tr>
+        <th>PO</th>
+        <th>Model</th>
+        <th>Factory</th>
+        <th>Qty</th>
+        <th>Planned</th>
+        <th>Actual</th>
+        <th>Delay</th>
+      </tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+
+  <div id="detailBox"></div>
+
+  <div id="riskDrawer" class="drawer">
+    <div class="drawer-header">
+      <span>🔮 지연 위험 PO 상세</span>
+      <button onclick="closeRiskDrawer()">닫기</button>
+    </div>
+    <div id="riskDrawerContent"></div>
+  </div>
+
+  <script>
+    let DATA = [];
+    let SHIPMENT_DATA = [];
+
+    function formatDate(d){
+      if(!d) return "-";
+      return String(d).substring(0,10);
+    }
+
+    function loadCSV(){
+      fetch("dashboard_data.json")
+        .then(res => res.json())
+        .then(json => {
+          const masterMap = {};
+          (json.po_master || []).forEach(r => {
+            masterMap[r.po_no] = r;
+          });
+
+          SHIPMENT_DATA = json.shipment_event || [];
+
+          DATA = (json.po_status_current || []).map(r => {
+            const m = masterMap[r.po_no] || {};
+            return {
+              po: r.po_no,
+              model: m.model_name || "",
+              factory: m.factory || "",
+              qty: r.total_shipped_qty || 0,
+              planned: r.latest_planned_date || "",
+              actual: r.latest_actual_date || "",
+              delay: r.delay_flag === "지연" ? 1 : 0,
+              delay_reason: r.delay_reason || ""
+            };
+          });
+
+          renderKPI();
+          renderFactoryKPI();
+          renderTopFactory();
+          renderRiskPO();
+          renderDelayReason();
+          render();
+        })
+        .catch(err => {
+          console.error(err);
+          alert("dashboard_data.json 불러오기 실패");
+        });
+    }
+
+    function render(){
+      const tbody = document.querySelector("#table tbody");
+      tbody.innerHTML = "";
+
+      DATA.forEach(r => {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td><a href="#" class="po-link" onclick="showDetail('${String(r.po).replace(/'/g, "\\'")}'); return false;">${r.po}</a></td>
+          <td>${r.model}</td>
+          <td>${r.factory}</td>
+          <td>${r.qty}</td>
+          <td>${formatDate(r.planned)}</td>
+          <td>${formatDate(r.actual)}</td>
+          <td>${r.delay > 0 ? "지연" : "정상"}</td>
+        `;
+        tbody.appendChild(tr);
+      });
+    }
+
+    function renderKPI(){
+      const total = DATA.length;
+      const delayed = DATA.filter(d => d.delay > 0).length;
+      const rate = total ? Math.round((delayed / total) * 100) : 0;
+
+      document.getElementById("kpi").innerHTML = `
+        <h3>📊 KPI</h3>
+        <div>총 PO: ${total}</div>
+        <div>지연 PO: ${delayed}</div>
+        <div>지연율: ${rate}%</div>
+      `;
+    }
+
+    function renderFactoryKPI(){
+      const map = {};
+
+      DATA.forEach(d => {
+        if(!map[d.factory]){
+          map[d.factory] = { total:0, delay:0 };
+        }
+        map[d.factory].total++;
+        if(d.delay > 0){
+          map[d.factory].delay++;
+        }
+      });
+
+      let html = "<h3>🏭 공장별 지연율</h3>";
+
+      for(const f in map){
+        const t = map[f].total;
+        const d = map[f].delay;
+        const rate = Math.round((d / t) * 100);
+        html += `<div>${f}: ${d} / ${t} (${rate}%)</div>`;
+      }
+
+      document.getElementById("factoryKPI").innerHTML = html;
+    }
+
+    function renderTopFactory(){
+      const map = {};
+
+      DATA.forEach(d => {
+        if(!map[d.factory]){
+          map[d.factory] = { total:0, delay:0 };
+        }
+        map[d.factory].total++;
+        if(d.delay > 0){
+          map[d.factory].delay++;
+        }
+      });
+
+      const arr = Object.keys(map).map(f => {
+        const t = map[f].total;
+        const d = map[f].delay;
+        const rate = Math.round((d / t) * 100);
+        return { factory:f, rate };
+      });
+
+      arr.sort((a,b) => b.rate - a.rate);
+
+      let html = "<h3>🚨 문제 공장</h3>";
+      arr.slice(0,2).forEach((r,i) => {
+        html += `<div>${i+1}위: ${r.factory} (${r.rate}%)</div>`;
+      });
+
+      document.getElementById("topFactory").innerHTML = html;
+    }
+
+    function getRiskLevel(item){
+      let risk = "LOW";
+
+      const today = new Date();
+      const planned = new Date(item.planned);
+      const diff = (planned - today) / (1000 * 60 * 60 * 24);
+
+      if(item.delay > 0){
+        risk = "HIGH";
+      } else if(planned < today){
+        risk = "HIGH";
+      } else if(diff <= 3){
+        risk = "MEDIUM";
+      }
+
+      return risk;
+    }
+
+    function renderRiskPO(){
+      let high = 0;
+      let medium = 0;
+      let low = 0;
+
+      DATA.forEach(d => {
+        const risk = getRiskLevel(d);
+        if(risk === "HIGH") high++;
+        else if(risk === "MEDIUM") medium++;
+        else low++;
+      });
+
+      let html = "<h3>🧿 지연 위험 PO</h3>";
+      html += `<div>HIGH: ${high}건</div>`;
+      html += `<div>MEDIUM: ${medium}건</div>`;
+      html += `<div>LOW: ${low}건</div>`;
+
+      document.getElementById("riskPO").innerHTML = html;
+      document.getElementById("riskPO").onclick = openRiskDrawer;
+    }
+
+    function renderDelayReason(){
+      const map = {};
+      const delayedPOs = DATA.filter(d => d.delay > 0).map(d => d.po);
+
+      delayedPOs.forEach(poNo => {
+        const matched = SHIPMENT_DATA.find(s =>
+          s.po_no === poNo &&
+          Number(s.delay_days || 0) > 0 &&
+          (s.delay_reason || "").trim() !== ""
+        );
+
+        const reason = matched ? matched.delay_reason.trim() : "미입력";
+
+        if(!map[reason]) map[reason] = 0;
+        map[reason]++;
+      });
+
+      let html = "<h3>🧠 지연 원인 분석</h3>";
+
+      const arr = Object.keys(map).map(key => ({
+        reason: key,
+        count: map[key]
+      }));
+
+      arr.sort((a,b) => b.count - a.count);
+
+      if(arr.length === 0){
+        html += "<div>지연 사유 데이터 없음</div>";
+      } else {
+        arr.forEach(r => {
+          html += `<div>${r.reason}: ${r.count}건</div>`;
+        });
+      }
+
+      document.getElementById("delayReason").innerHTML = html;
+    }
+
+    function showDetail(poNo){
+      const item = DATA.find(d => d.po === poNo);
+
+      if(!item){
+        document.getElementById("detailBox").innerHTML = "<div>상세 정보 없음</div>";
+        return;
+      }
+
+      const risk = getRiskLevel(item);
+
+      document.getElementById("detailBox").innerHTML = `
+        <h3>📌 PO 상세 정보</h3>
+        <div>PO: ${item.po}</div>
+        <div>Model: ${item.model}</div>
+        <div>Factory: ${item.factory}</div>
+        <div>Qty: ${item.qty}</div>
+        <div>Planned: ${formatDate(item.planned)}</div>
+        <div>Actual: ${formatDate(item.actual)}</div>
+        <div>Delay: ${item.delay > 0 ? "지연" : "정상"}</div>
+        <div>Risk: ${risk}</div>
+        <div>Delay Reason: ${item.delay_reason || "-"}</div>
+      `;
+    }
+
+    function openRiskDrawer(){
+      const drawer = document.getElementById("riskDrawer");
+      const content = document.getElementById("riskDrawerContent");
+
+      const sorted = DATA
+        .map(item => ({
+          ...item,
+          risk: getRiskLevel(item)
+        }))
+        .filter(item => item.risk === "HIGH" || item.risk === "MEDIUM");
+
+      sorted.sort((a,b) => {
+        const order = { HIGH:3, MEDIUM:2, LOW:1 };
+        return order[b.risk] - order[a.risk];
+      });
+
+      let html = "";
+
+      if(sorted.length === 0){
+        html = "<div>위험 PO 데이터 없음</div>";
+      } else {
+        sorted.forEach(item => {
+          const riskClass =
+            item.risk === "HIGH" ? "risk-high" :
+            item.risk === "MEDIUM" ? "risk-medium" : "risk-low";
+
+          html += `
+            <div class="risk-item ${riskClass}">
+              <div><strong>PO:</strong> ${item.po}</div>
+              <div><strong>Model:</strong> ${item.model}</div>
+              <div><strong>Factory:</strong> ${item.factory}</div>
+              <div><strong>Qty:</strong> ${item.qty}</div>
+              <div><strong>Planned:</strong> ${formatDate(item.planned)}</div>
+              <div><strong>Actual:</strong> ${formatDate(item.actual)}</div>
+              <div><strong>Delay:</strong> ${item.delay > 0 ? "지연" : "정상"}</div>
+              <div><strong>Risk:</strong> ${item.risk}</div>
+              <div><strong>Delay Reason:</strong> ${item.delay_reason || "-"}</div>
+            </div>
+          `;
+        });
+      }
+
+      content.innerHTML = html;
+      drawer.classList.add("open");
+    }
+
+    function closeRiskDrawer(){
+      document.getElementById("riskDrawer").classList.remove("open");
+    }
+
+    loadCSV();
+  </script>
+</body>
+</html>
